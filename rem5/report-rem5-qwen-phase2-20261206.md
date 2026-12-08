@@ -1247,3 +1247,40 @@
 - 補足：
   - ② の前回の T=1 で見えた 3.4→7.1 GB の膨らみも、同じ種類の外の仕事だった可能性がある（あの時は記録していない）。
   - 起動ディスクの空きは 20 GB（926 GB 中）。スワップファイルの置き場でもあるので注意。
+
+## Saluki 引退に伴う splash 経路の除去と Factory 構造の見直し（12-08）
+
+申し送り：handover-splash-restructure-20261208.md。背景：Saluki のモデルファイル（Underdog-Saluki-27B...、inkling-2-mini）を削除、purpose-models.json（App 側・リポジトリ側）から saluki 項目と codeRefusalFallback を除去済み（本人作業）。再比較・再ダウンロードはしない前提。
+
+### 作業1：rem5 の splash 経路の棚卸し（~/Tools/llama.cpp-upstream、branch rem5）— BLOCKED（安全に除去できる部分なし）
+
+`git grep -on "REM5_[A-Z0-9_]*"` で全スイッチ（約70個）を洗い出し、既定オンの保護対象（REM5_Q8MV_NSG、REM5_FA_SPARSE_MAXQ、CB_CHUNK、ANE 共有エキスパート+z投影、REM5_IDX_DIRECT、output.weight Q5_K 再構築、REM5_MMID_MIN、REM5_CKPT_CAPTURE、REM5_T32S 既定オフ）を除いた残り全部について、qwen4exp.cpp・qwen35.cpp・inkling2 系・汎用バックエンド経路との結び付きを1件ずつ確認した（探索 agent による file:line 付きの詳細調査）。
+
+**結論：Saluki 専用で、Qwen4 や他の現行アーキテクチャと無関係に安全除去できるスイッチは見つからなかった。** 内訳：
+
+1. **Qwen4exp と直結・共有（触らない）**：ANE 系全般（REM5_ANE_ATTN*、REM5_HALVES、REM5_ANE_ROWS2 系、REM5_ANE_METAL/AVAILABLE など）は `qwen4exp.cpp` が直接呼んでいる（`src/rem5-ane.mm` にアーキテクチャ分岐は一切ない）。REM5_GDN（gated delta net、Qwen4 の線形アテンション本体）、REM5_FUSE_GLU、REM5_MM_I8 系、REM5_MV_EXT/MM16/REPACK 系（Q4_K/Q5_K/Q6_K を含む）、REM5_RS_SEQ/RS_TAPE（`llm_arch_supports_rs_rollback()` に `LLM_ARCH_QWEN4EXP` が明記、src/llama-arch.cpp:1483 近辺）、REM5_MTP_NMAX/VOCAB（Qwen4exp 自身が MTP head を持つ、conversion/qwen4exp.py の supports_mtp_export）、REM5_SPEC_TIMING/SPEC_LATTICE/NGRAM_*、REM5_CKPT_TAIL、REM5_FWD_LOG、REM5_HC_TYPE も同様に汎用または Qwen4exp 直結。
+2. **qwen35.cpp（Saluki でも Qwen4 でもない、現行の別アーキテクチャ）と共有**：REM5_HALVES_MIN/MIN2、REM5_ANE（共有比率本体）、REM5_ANE_MIN_ROWS、REM5_ANE_HALF_MIN は `qwen35.cpp` からしか呼ばれない。これを消すと qwen35 が壊れる（本件の対象外のアーキテクチャ）。
+3. **アーキテクチャではなく量子化型でゲート（IQ2_XXS/IQ2_S）**：REM5_T32 系一式（T32, T32_DEBUG, T32_MV_NSG, T32I8*, T32MX, T32MO, T32RC）と REM5_T32S は `GGML_TYPE_IQ2_XXS`／`IQ2_S` かどうかだけで分岐しており、モデル名やアーキテクチャの判定は一切ない。現在の Qwen4 本番ビルド（Q4_K_M）では当たらないため実質死んでいるが、「Saluki 専用」ではなく「IQ2_XXS/IQ2_S という量子化形式全般」の高速パスであり、将来 Qwen4 や他モデルを IQ2_XXS で量子化すれば再び使われる。これを消す判断は「IQ2_XXS サポートを切るかどうか」という本件の指示（Saluki 専用部分だけ除去）を超える決定になるため、独断では行わない。REM5_ACT_F16 も同種（Q4_K/Q5_K/Q6_K を対象外にしているため Qwen4 の実重みには当たらないが、型ゲートであり Saluki 専用ではない）。
+4. **要検証（UNCLEAR）**：REM5_FA_GQA 系は head_dim==256（Qwen4exp の head_dim と一致）かつ「密な（スパースでない）フルアテンション」層にだけ反応する。Qwen4exp の QSA 層はスパース経路（n_kv_max ヒントあり）なので当たらないが、Qwen4exp に他に密なフルアテンション層（`hparams.dsv4_compress_ratios[il]==0`）があり、かつ GQA 比が 2/3/6 で割れる構成が実際の GGUF に存在するかは、リポジトリのコードだけでは確認できなかった（実際の hparams を読む必要がある）。消す前に検証が必要。
+5. **scripts/rem5/serve.sh・README.md の "splash" 文字列**：これは Saluki 専用コードではなく、Qwen4 の現行運用スクリプト自身が持つ「他の大型モデル（splash/Backburner、Strata、mlx_lm.server、他の llama-server）と同時常駐しない」排他ガードの対象名の一つ、および「戻し方」で splash を再起動して Saluki に戻す場合の呼称。現役の Qwen4 運用に組み込まれているため除去対象外。
+
+以上により、**作業1は「触る前に影響範囲を報告し、判定に迷う部分は独断で消さず止める」の条件に当たるため、コード変更は一切行っていない**（既定オンの集合・REM5_T32S の既定もすべて不変）。ビルド・ベンチマークでの裏取りは、除去対象がないため実施していない。
+
+人の判断が要る項目（次に進めるなら）：
+- REM5_T32 系／REM5_T32S（IQ2_XXS/IQ2_S 量子化パス全体）をこの機会に削るか、将来のために残すか。
+- REM5_FA_GQA が実際の Qwen4 GGUF の密フルアテンション層に当たるかどうかの検証（当たるなら触らない、当たらないなら Saluki 時代の形状だけに特化した経路として削除候補になる）。
+
+### 作業2：Factory アプリの構造見直し（~/Tools/local-factory-for-mac、branch rem5-qwen4）— 完了
+
+- saluki / splash への参照を棚卸し：
+  - `BackburnerServer+Splash.swift` の splash（github.com/incoai/splash、DFlash2 下書き付き）は Saluki 専用ではなく「ファイル名に 27B を含む Backburner モデル」全般の高速経路。現在のカタログには該当するファイル名がないため実質不使用だが、Saluki 固有のハードコードではなく、将来 27B 級モデルを置けば再び有効になる汎用インフラのため対象外（除去しない）。
+  - `ReplaceEdit.swift`・`FileExcerpt.swift`・`WorkspaceStore+ModelSelection.swift` の Saluki 言及は、しきい値・既定値を選んだ根拠を記す過去の実測コメント（日付付き）で、現状の主張と矛盾しない。変更なし。
+  - `Rem5ServerTests.swift` の `saluki` はテストのダミー識別子（VisionRoute の汎用フォールバック機構を確かめるための架空の visionModel id）で、実在モデルへの依存はない。変更なし。
+  - README 等の文書に saluki / splash への言及は見当たらない。
+- purpose-models.json（リポジトリ側 config/、App 側 Application Support 側の両方）の現物を確認：saluki 項目・codeRefusalFallback・visionModel キーはいずれも存在せず、本人の掃除結果と一致。roles.large / roles.checker はともに qwen4-35b-rem5。
+- **コードと config の食い違いを1件発見・修正**：`Tests/HarnessAppTests/PurposeModelTests.swift` の `theLocalCatalogFileDecodesAndRefusalsAreRecognized()` が、実際の `config/purpose-models.json` を読み込んで `catalog.codeRefusalFallback` が必ず解決できることを前提にしていた。現行の config はこのキーを意図的に持たないため、このテストは `swift test` で失敗していた。`codeRefusalFallback` は元から `String?`（nil のときは単に再試行フォールバックが働かないだけで安全）なので、テストを「設定されている場合は解決できる」という条件分岐に直し、意図（キーが有効な id を指すことの保証）を保ったまま現状に合わせた。
+- ビルド・テスト：`swift build` 成功。`swift test`（549件）は上記修正後、対象の `PurposeModelTests` は通過。別の既存スイート `TermExplanationSessionTests` の `wordChangesDiscardPendingWorkAndRepeatedHoverDoesNotRegenerate()` は全体並列実行時にのみ時々失敗する（単独実行では3回連続成功）。このテストは2026-10-11の公開初版から変更されておらず、本件（saluki/splash）と無関係な既存のタイミング依存のフレーキーさであり、今回は手を付けていない。
+
+### 仕上げ
+
+- 両リポジトリでコミット・push を行う（申し送りの指示どおり、著者は noreply の既存設定のまま）。llama.cpp-upstream はコード変更なし（本報告・progress の追記のみ）。local-factory-for-mac はテスト1件の修正。
