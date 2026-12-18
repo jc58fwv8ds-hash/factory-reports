@@ -7,7 +7,7 @@
 - **Local Factory** — ハーネスアプリ本体のGUI再設計、安全境界、公開出口、機能削除の記録。
 - **Personal Memory** — Factory産の録音書き起こしアプリの経路一本化と全件書き直しの記録。
 
-初期の報告書（rem5／M5 ISA）は作業セッションが監督宛てに書いた原文のままです（フェーズ2報告書の1か所だけ、ローカルホスト名のアドレスを伏せています）。2026-12-15分は当日の作業記録から整備した要約報告書で、「完了」と「未検証・判断待ち」を分けて書いています。
+初期の報告書（rem5／M5 ISA）は作業セッションが監督宛てに書いた原文のままです（フェーズ2報告書の1か所だけ、ローカルホスト名のアドレスを伏せています）。これは一般向けに書き直した文書ではなく、失敗・引退判断を含む作業記録の公開です。文脈なしに製品の主張として読まないでください。supervision 記録の削除は履歴の改変になるため未実施で、位置づけの明示で対応します。2026-12-15分は当日の作業記録から整備した要約報告書で、「完了」と「未検証・判断待ち」を分けて書いています。
 
 ## 索引（日付順）
 
@@ -44,7 +44,7 @@
 
 ## コード
 
-- Local Factory アプリ: https://github.com/jc58fwv8ds-hash/local-factory-for-mac/tree/rem5-qwen4
+- Local Factory アプリ（現在の開発・実測）: https://github.com/jc58fwv8ds-hash/local-factory-for-mac/tree/harness-remote-phase2 （既定ブランチ main は古い。rem5-qwen4 は別系統）
 - rem5 本体（llama.cpp フォーク）: https://github.com/jc58fwv8ds-hash/llama.cpp
 - rem5-serve: https://github.com/jc58fwv8ds-hash/rem5-serve
 
@@ -55,3 +55,7 @@
 - [m5-isa-tools](https://github.com/jc58fwv8ds-hash/m5-isa-tools) — M5 GPU instruction-set analysis tools
 - [factory-reports](https://github.com/jc58fwv8ds-hash/factory-reports) — development reports, including failures
 - [llama.cpp fork (rem5 branch)](https://github.com/jc58fwv8ds-hash/llama.cpp/tree/rem5) — M5-optimized inference engine source
+
+## ライセンス
+
+私たち自身の報告書は MIT License（`LICENSE` 参照）です。引用した第三者資料・モデル・ツールの権利は各権利者に帰属します。
